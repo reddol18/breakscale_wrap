@@ -1,0 +1,60 @@
+{
+  "name": "example_cost_mixed",
+  "description": "CDN → LB → API(원본 오토스케일러 2~6대) → 캐시·DB, 주문은 큐 → 워커. 40~100초 트래픽 3배. 노드 종류별 비용 추산 예제",
+  "seconds": 150,
+  "design": {
+    "name": "mixed cost",
+    "nodes": [
+      { "id": "users", "kind": "client", "label": "사용자", "x": 0, "y": 200,
+        "config": { "rps": 300, "timeoutMs": 3000, "retries": 0 } },
+      { "id": "cdn", "kind": "cdn", "label": "CDN (정적 60% 적중)", "x": 200, "y": 200,
+        "config": { "capacity": 100000, "serviceMs": 2, "serviceCv": 0.3, "queueLimit": 100000, "hitRate": 0.6 } },
+      { "id": "lb", "kind": "lb", "label": "LB", "x": 400, "y": 200,
+        "config": { "capacity": 1024, "serviceMs": 0.5, "serviceCv": 0.2, "queueLimit": 4096 } },
+      { "id": "api", "kind": "service", "label": "API", "x": 600, "y": 200,
+        "config": { "instances": 2, "capacity": 4, "serviceMs": 20, "serviceCv": 0.5, "queueLimit": 128 } },
+      { "id": "scaler", "kind": "autoscaler", "label": "API 오토스케일러", "x": 600, "y": 400,
+        "config": { "targetUtil": 0.7, "minCapacity": 2, "maxCapacity": 6, "cooldownMs": 5000, "scaleStepPct": 0.5, "warmupMs": 10000 } },
+      { "id": "cache", "kind": "cache", "label": "캐시", "x": 850, "y": 100,
+        "config": { "capacity": 64, "serviceMs": 2, "serviceCv": 0.4, "queueLimit": 256, "hitRate": 0.8 } },
+      { "id": "db", "kind": "db", "label": "DB", "x": 1100, "y": 100,
+        "config": { "capacity": 32, "serviceMs": 8, "serviceCv": 0.6, "queueLimit": 256, "lockMs": 0 } },
+      { "id": "queue", "kind": "queue", "label": "주문 큐", "x": 850, "y": 300,
+        "config": { "serviceMs": 1, "serviceCv": 0.2, "queueLimit": 50000 } },
+      { "id": "worker", "kind": "worker", "label": "주문 워커", "x": 1100, "y": 300,
+        "config": { "instances": 2, "capacity": 8, "serviceMs": 40, "serviceCv": 0.5 } }
+    ],
+    "edges": [
+      { "from": "users", "to": "cdn" }, { "from": "cdn", "to": "lb" }, { "from": "lb", "to": "api" },
+      { "from": "api", "to": "cache" }, { "from": "cache", "to": "db" },
+      { "from": "api", "to": "queue" }, { "from": "queue", "to": "worker" },
+      { "from": "scaler", "to": "api" }
+    ]
+  },
+  "specs": {
+    "cdn": { "product": "CDN", "managed": true },
+    "lb": { "product": "관리형 LB", "managed": true },
+    "api": { "product": "VM 2vCPU·4GiB × instances" },
+    "cache": { "product": "관리형 캐시 노드", "managed": true },
+    "db": { "product": "관리형 DB 인스턴스 + 100GB 저장소", "managed": true },
+    "queue": { "product": "관리형 큐", "managed": true },
+    "worker": { "product": "VM 2vCPU·4GiB × 2" }
+  },
+  "timeline": [
+    { "at": 40, "set": { "users": { "rps": 900 } } },
+    { "at": 100, "set": { "users": { "rps": 300 } } }
+  ],
+  "pricing": {
+    "source": "예제용 값(AWS 서울 리전 공개 요금표 기준으로 적은 값, 실제 사용 전 요금표에서 다시 확인할 것). LB의 LCU 요금은 요청 단가로 근사",
+    "currency": "USD",
+    "kinds": {
+      "cdn":     { "per10kRequests": 0.012, "perGb": 0.12, "avgResponseKB": 30, "free": { "requests": 10000000, "gb": 1024 } },
+      "lb":      { "perHour": 0.0225, "perMillionRequests": 0.5 },
+      "service": { "perHour": 0.096, "group": "vm" },
+      "worker":  { "perHour": 0.096, "group": "vm" },
+      "cache":   { "perHour": 0.068 },
+      "db":      { "perHour": 0.236, "perMonth": 13.1 },
+      "queue":   { "perMillionRequests": 0.4, "free": { "requests": 1000000 } }
+    }
+  }
+}

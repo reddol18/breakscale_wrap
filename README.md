@@ -89,6 +89,20 @@ node lab/viz/record.mjs samples/lab/out 70 30 spike "scn=example_spike"   # 영�
 node lab/viz/shot.mjs   samples/lab/out 10,30 "scn=example_spike"          # 스크린샷
 ```
 
+비용 추산이 필요하면 시나리오에 `pricing`을 넣습니다. 노드 종류(`kinds`)나 노드 id(`nodes`)별로 해당하는 과금 단위의 단가만 적으면 됩니다.
+
+| 과금 단위 | 필드 | 예 |
+|---|---|---|
+| 대수 × 시간 | `perHour` (`units`로 대수 지정 가능) | VM, 관리형 DB·캐시 인스턴스, LB 시간 요금 |
+| 요청 수 | `perMillionRequests` 또는 `per10kRequests` | Lambda, API Gateway, 큐, 객체 저장소, CDN |
+| 점유 시간 | `perGbSecond`+`memoryGb`, `perVcpuSecond`+`vcpu`, `perBusySecond` | Lambda GB-초, 요청 단위 과금 컨테이너 |
+| 전송량 | `perGb`+`avgResponseKB` | CDN·인터넷 전송 |
+| 고정 월액 | `perMonth` (시뮬레이션 시간 / 730시간만큼) | 저장 용량, 예약 요금 |
+| 부가 요청 | `addons[{label, perMillion, perRequest}]` | CDN Functions, WAF 규칙 평가 |
+
+형식은 [`lab/core/cost.ts`](lab/core/cost.ts) 머리말, 예제는 [`example_cost_mixed.json`](lab/scenarios/example_cost_mixed.json)(CDN·LB·API 오토스케일·캐시·DB·큐·워커, 트래픽 3배 구간)과
+[`example_lambda_cost.json`](lab/scenarios/example_lambda_cost.json)(CDN → Lambda, 하류 장애 구간). 요약 뒤에 노드별 사용량·비용과 timeline 구간별 비용이 나옵니다.
+
 화면 주소 옵션: `?scn=<시나리오>` · `?cpu=0`(CPU 경합 모델 끔, fleet 없는 시나리오에서 원본 동작과 비교)
 
 ### 4. 검증
@@ -97,6 +111,7 @@ bun lab/regress.ts        # 컨트롤러 없이 공식 MCP 응답 23건과 글�
 bun lab/verify_cpu.ts     # CPU 경합: 처리량 상한이 이론값 V/(p·s)와 맞는지
 bun lab/verify_oom.ts     # 부분 OOM: OOM 시각, 헬스체크·재시작·재합류 시각
 bun lab/verify_fleet.ts   # 오토스케일러: 대수 계산, 드레이닝, 복구 방식, fail-open, 헬스체크 경로
+bun lab/verify_cost.ts    # 비용: 과금 단위별(대수·요청·점유 시간·전송·월액)로 수작업 계산과 맞는지, 오토스케일 부팅·throttled·무료 구간
 ```
 
 ## 구조
@@ -111,6 +126,7 @@ lab/core/meter.ts         공용 계산식: CPU 느려짐 배율, VM 메모리
 lab/core/cpu.ts           CPU 경합 컨트롤러 (같은 호스트 공유 포함)
 lab/core/oom.ts           부분 OOM 컨트롤러
 lab/core/fleet.ts         자체 오토스케일러 + VM 수명(헬스체크·재시작·교체·드레이닝·fail-open)
+lab/core/cost.ts          비용 추산: 노드별 과금 사용량 계측(대수·요청·점유 시간) × 단가
 lab/viz/                  원본 캔버스를 그대로 쓰는 화면 + 노드별 사양 패널, 프레임 단위 녹화기
 lab/viz/scenarios.ts      코드로 적은 시나리오(영상에 쓴 것들)
 lab/fixtures/official/    회귀 기준: 고정 커밋의 공식 MCP 응답 23건
@@ -125,7 +141,12 @@ samples/lab/              녹화한 영상·스크린샷 전체
 - **LB 분배 방식은 원본의 두 가지뿐입니다**(가장 한가한 대상, 가중치 비율). 라운드로빈·해시는 원본을 고치지 않고는 표현할 수 없습니다.
 - **CPU 경합은 일반 서비스 노드에만 적용됩니다.** 원본의 `slow` 장애가 DB처럼 자체 슬롯을 쓰는 종류에는 적용되지 않기 때문입니다.
 - **lab 모델 결과는 공유 링크·공식 MCP 응답에 남지 않습니다.** 그쪽에는 원본이 아는 정적 설계만 담깁니다.
-- **비용은 아직 계산하지 않습니다.** `lab/sim.ts`가 과금 대상 VM-초를 내므로, 시간당 가격을 곱하면 컴퓨팅 비용을 어림할 수 있습니다.
+- **비용은 시나리오에 `pricing`을 적었을 때만, 사용량 × 단가로 추산합니다.** 단가 기본값은 없습니다(리전·시점마다 다름). 출처(날짜·리전)를 `pricing.source`에 적으세요.
+  - 노드 종류와 상관없이 다섯 가지 과금 단위(대수×시간, 요청 수, 점유 시간, 전송량, 고정 월액)와 부가 요청 요금으로 셉니다. 실제 요금 체계가 이 조합으로 안 떨어지는 부분(ALB LCU, DynamoDB 용량 단위, 단계별 할인 등)은 근사이므로 `source`에 근사 방법을 적으세요.
+  - 엔진 실측: 노드별 요청 수(자기 거절 제외), 점유 시간(처리 중 요청 수의 적분), 대수(원본 오토스케일러 반영, 부팅 중 포함). lab 추정: 단가, 메모리·vCPU, 평균 응답 크기(전송량), 고정 대수(`units`), lab fleet의 VM 켜짐 시간.
+  - 점유 시간에는 콜드 스타트가 들어가고, **하류 응답 대기는 들어가지 않습니다**(원본이 자기 처리 시간이 끝나면 슬롯을 놓음). Lambda처럼 기다리는 동안도 과금되는 구성이면 하류 대기를 `serviceMs`에 합쳐 적으세요.
+  - 무료 구간은 같은 묶음(`group`, 기본은 노드 종류)의 합계에 적용하고, "무료 구간을 다 쓴 경우 / 남은 경우" 두 값을 냅니다. 저장 용량 증가량, 로그, 노드로 그리지 않은 구성 요소(NAT 등)는 직접 `perMonth`나 별도 노드로 넣어야 합니다.
+  - 시뮬레이션은 몇 분 단위이므로 월 비용은 구간별 출력(요청당 점유 시간·평균 대수)을 실제 트래픽에 곱해 따로 환산해야 합니다.
 - 화면에는 VM을 최대 6대 정도까지 그리는 것을 전제로 배치했습니다.
 
 ## 라이선스와 출처

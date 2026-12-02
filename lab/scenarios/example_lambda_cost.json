@@ -1,0 +1,37 @@
+{
+  "name": "example_lambda_cost",
+  "description": "CDN → Lambda 1GB, 20rps. 60~150초 하류 API 장애로 처리 시간 870ms→6초, 동시 실행 한도 100에 걸려 일부 throttled. 비용 추산 예제",
+  "seconds": 210,
+  "design": {
+    "name": "serverless api cost",
+    "nodes": [
+      { "id": "users", "kind": "client", "label": "사용자", "x": 0, "y": 200,
+        "config": { "rps": 20, "timeoutMs": 30000, "retries": 0 } },
+      { "id": "cdn", "kind": "cdn", "label": "CDN (API는 캐시 안 함)", "x": 350, "y": 200,
+        "config": { "capacity": 100000, "serviceMs": 2, "serviceCv": 0.3, "queueLimit": 100000, "hitRate": 0 } },
+      { "id": "fn", "kind": "lambda", "label": "Lambda (하류 API 대기 포함)", "x": 750, "y": 200,
+        "config": { "serviceMs": 870, "serviceCv": 0.3, "coldStartMs": 900, "keepWarmMs": 300000,
+                    "maxConcurrency": 100, "timeoutMs": 30000, "retries": 0 } }
+    ],
+    "edges": [ { "from": "users", "to": "cdn" }, { "from": "cdn", "to": "fn" } ]
+  },
+  "specs": {
+    "cdn": { "product": "CDN", "managed": true },
+    "fn": { "product": "Lambda 1024MB, 하류 API 대기를 serviceMs에 합침", "managed": true }
+  },
+  "timeline": [
+    { "at": 60, "set": { "fn": { "serviceMs": 6000 } } },
+    { "at": 150, "set": { "fn": { "serviceMs": 870 } } }
+  ],
+  "pricing": {
+    "source": "예제용 값(AWS 서울 리전 공개 요금표 기준으로 적은 값, 실제 사용 전 요금표에서 다시 확인할 것)",
+    "currency": "USD",
+    "kinds": {
+      "lambda": { "memoryGb": 1, "perGbSecond": 0.0000166667, "perMillionRequests": 0.2,
+                  "free": { "gbSeconds": 400000, "requests": 1000000 } },
+      "cdn": { "per10kRequests": 0.012, "perGb": 0.12, "avgResponseKB": 20,
+               "addons": [{ "label": "CDN Functions", "perMillion": 0.1, "perRequest": 1, "free": 2000000 }],
+               "free": { "requests": 10000000, "gb": 1024 } }
+    }
+  }
+}

@@ -5,6 +5,7 @@
  *   --every N  N초마다 한 줄(기본 1)
  *   --cpu=0    CPU 경합 모델 끔(fleet가 없는 시나리오만, 원본 동작과 비교용)
  * 출력: 시각별 처리·실패·노드 상태, 사건 기록(증설·OOM·헬스체크 등), 마지막에 요약.
+ *       시나리오에 pricing이 있으면 요약 뒤에 비용 추산(lab/core/cost.ts)을 붙인다.
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -13,7 +14,8 @@ import { CpuContention } from './core/cpu';
 import { PartialOom } from './core/oom';
 import { combine } from './core/combine';
 import { Fleet } from './core/fleet';
-import { fromScenarioFile } from './core/scenario-file';
+import { fromScenarioFile, type RunnableScenario } from './core/scenario-file';
+import { BillingMeter, computeBill, formatBill } from './core/cost';
 import { SCENARIOS } from './viz/scenarios';
 
 const argv = process.argv.slice(2);
@@ -33,11 +35,22 @@ function load(name: string) {
     console.error(`시나리오 "${name}"을(를) 찾지 못했습니다. 코드 시나리오: ${Object.keys(SCENARIOS).join(', ')} / 또는 lab/scenarios/*.json`);
     process.exit(1);
   }
-  return fromScenarioFile(JSON.parse(readFileSync(file, 'utf8')));
+  // Windows PowerShell 5.1이 쓰는 UTF-8 BOM은 JSON.parse가 거부하므로 벗긴다
+  return fromScenarioFile(JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, '')));
 }
 
-const scn = load(target);
+const scn: RunnableScenario = load(target);
 const fleet = scn.fleet ? new Fleet(scn.fleet, scn.specs) : null;
+// 비용: pricing이 있을 때만 계측·출력(없으면 출력이 이전과 같다). fleet VM은 켜진 동안만 1대로 센다
+const billing = scn.pricing
+  ? new BillingMeter({
+      marks: scn.marks,
+      units: (id) => {
+        const v = fleet?.vms.get(id);
+        return v ? (v.phase === 'standby' ? 0 : 1) : undefined;
+      },
+    })
+  : null;
 const cpu = cpuOn && !fleet ? new CpuContention(scn.specs, scn.hosts) : null;
 const oom = scn.oom && !fleet ? new PartialOom(scn.specs, scn.oom) : null;
 const ids = Object.keys(scn.specs).filter((id) => !scn.specs[id].managed);
@@ -50,7 +63,7 @@ const counts: string[] = [];
 
 const r = await runLab(scn.design, {
   seconds: scn.seconds, seed: 1, budgetMs: 600_000, tickMs: 50,
-  controller: combine(cpu, oom, fleet),
+  controller: combine(cpu, oom, fleet, billing),
   onFrame(e, t) {
     scn.step(e, t);
     if (fleet) {
@@ -93,4 +106,9 @@ console.log(`  시뮬레이션 ${(r.simulatedMs / 1000).toFixed(1)}s · 요청 $
 if (fleet) {
   console.log(`  VM 대수 변화: ${counts.join(' → ')} · 최대 ${maxVms}대 켜짐`);
   console.log(`  VM-초(과금 대상, 꺼진 VM 제외): ${(vmMs / 1000).toFixed(0)} VM·s`);
+}
+if (billing && scn.pricing) {
+  billing.finish(r.snapshot, r.simulatedMs);
+  const bills = computeBill({ pricing: scn.pricing, topology: r.topology, meter: billing, simulatedMs: r.simulatedMs });
+  for (const line of formatBill(bills, scn.pricing, billing, r.topology, r.simulatedMs)) console.log(line);
 }

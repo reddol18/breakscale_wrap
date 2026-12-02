@@ -31,6 +31,24 @@ bun lab/regress.ts          # 23/23 same 이 나와야 정상
    스크린샷: `node lab/viz/shot.mjs samples/lab/<폴더> 10,30 "scn=<이름>"`.
 6. **보고한다.** 무엇이 언제 터졌는지(사건 기록), 원인, 바꿔 볼 만한 설정, 그리고 가정값 목록.
 
+### 비용을 물으면
+시나리오에 `pricing`을 넣고 다시 돌린다(형식은 `lab/core/cost.ts` 머리말, 예제 `lab/scenarios/example_cost_mixed.json`, `example_lambda_cost.json`).
+어떤 아키텍처든 각 노드의 요금을 다섯 가지 과금 단위로 나눠 적는다:
+대수×시간 `perHour` · 요청 `perMillionRequests`/`per10kRequests` · 점유 시간 `perGbSecond`+`memoryGb`/`perVcpuSecond`+`vcpu`/`perBusySecond` · 전송 `perGb`+`avgResponseKB` · 고정 월액 `perMonth`, 그리고 부가 요청 `addons`.
+`pricing.kinds.<kind>`에 종류 공통 값, `pricing.nodes.<id>`에 노드별 값(덮어씀).
+| 서비스 | 적을 값 |
+|---|---|
+| EC2/VM, 컨테이너 상시 | `service`·`worker`: `perHour` (lab fleet는 켜진 VM만, 원본 오토스케일러는 부팅 중 포함 자동 반영) |
+| RDS·ElastiCache 등 인스턴스형 | `perHour`, 저장 용량은 `perMonth`. 복제본·샤드 수는 `units` |
+| ALB/NLB | `perHour` + LCU는 `perMillionRequests`로 근사(근사라고 `source`에 적기) |
+| Lambda | `perGbSecond`+`memoryGb`+`perMillionRequests`. 하류 대기를 `serviceMs`에 합친다(원본은 대기 중 슬롯을 놓아 점유 시간에 안 잡힘) |
+| API Gateway, SQS, SNS, S3 요청 | `perMillionRequests`. 거절(throttled)도 과금되는 서비스면 `billThrottled: true` |
+| CloudFront 등 CDN | `per10kRequests` + `perGb`+`avgResponseKB`, Functions는 `addons` |
+| 무료 구간 | `free: {hours, requests, gbSeconds, vcpuSeconds, busySeconds, gb}`. 계정 공통 한도를 같이 쓰는 노드는 같은 `group`(예: EC2 750시간을 service·worker가 공유) |
+- 단가 기본값은 없다. 사용자가 단가를 주지 않으면 공개 요금표 값을 적되 `pricing.source`에 리전·확인 시점을 쓰고 **확인이 필요한 가정값**이라고 밝힌다. 단가를 모르는 항목은 비워 두면 사용량만 나온다.
+- 보고할 때 [실측](요청·점유 시간·엔진 대수)과 [추정](단가·메모리·응답 크기·units·fleet VM 시간)을 나누고, 무료 구간 다 쓴 경우/남은 경우 두 값을 함께 말한다.
+- 시뮬레이션 몇 분의 비용이므로, 월 비용을 물으면 구간별 출력(호출당 시간·GB-s)을 실제 월 트래픽에 곱해 따로 계산하고 그 계산을 보여 준다.
+
 공식 MCP 도구(`create_view` 등)는 설계 자체가 원본 엔진에서 어떻게 도는지 빠르게 볼 때 쓴다.
 VM 단위 장애·오토스케일링은 공식 MCP 응답에 나오지 않으므로 반드시 `lab/sim.ts`로 돌린다.
 
@@ -72,4 +90,5 @@ bun lab/regress.ts       # 컨트롤러 없으면 공식 MCP 응답과 글자 �
 bun lab/verify_cpu.ts
 bun lab/verify_oom.ts
 bun lab/verify_fleet.ts
+bun lab/verify_cost.ts
 ```

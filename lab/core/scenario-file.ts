@@ -15,7 +15,8 @@
  *     { "at": 8,  "set":   { "users": { "rps": 700 } } },        노드 설정 바꾸기(트래픽 등)
  *     { "at": 10, "fault": { "node": "api2", "kind": "crash" } },  장애 주입: crash | slow(factor) | errors(rate)
  *     { "at": 15, "clear": "api2" }                                 장애 해제
- *   ]
+ *   ],
+ *   "pricing": Pricing                          (선택) 노드 종류·노드별 단가·무료 구간(lab/core/cost.ts). 없으면 비용을 출력하지 않는다
  * }
  */
 import type { Engine } from '../../vendor/breakscale/src/sim/engine';
@@ -23,6 +24,7 @@ import type { SimSnapshot } from '../../vendor/breakscale/src/sim/types';
 import type { SpecSheet } from './meter';
 import type { OomOptions } from './oom';
 import type { FleetConfig } from './fleet';
+import type { Pricing } from './cost';
 
 export interface TimelineItem {
   at: number;
@@ -41,6 +43,7 @@ export interface ScenarioFile {
   oom?: OomOptions;
   hosts?: Record<string, { vcpu: number }>;
   timeline?: TimelineItem[];
+  pricing?: Pricing;
 }
 
 /** viz/scenarios.ts의 Scenario와 같은 모양(순환 import를 피하려고 여기서 다시 적는다) */
@@ -51,6 +54,9 @@ export interface RunnableScenario {
   oom?: OomOptions;
   fleet?: FleetConfig;
   seconds: number;
+  pricing?: Pricing;
+  /** timeline 시각(초). 비용 구간별 출력에 쓴다 */
+  marks?: number[];
   step(engine: Engine, t: number): void;
   hud(s: SimSnapshot, t: number): string;
 }
@@ -71,6 +77,8 @@ export function fromScenarioFile(f: ScenarioFile): RunnableScenario {
     oom: f.oom,
     fleet: f.fleet,
     seconds: f.seconds,
+    pricing: f.pricing,
+    marks: timeline.map((x) => x.at),
     step(e, t) {
       while (i < timeline.length && t >= timeline[i].at * 1000) {
         const it = timeline[i++];
